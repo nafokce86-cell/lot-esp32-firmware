@@ -169,7 +169,7 @@ bool discoverLOTNode() {
     if (i == myIP[3]) continue;
     IPAddress cand(myIP[0], myIP[1], myIP[2], i);
     WiFiClient probe;
-    if (probe.connect(cand, 3333, 70)) {
+    if (probe.connect(cand, 3333, 400)) {
       probe.stop();
       active_node_ip = cand.toString();
       active_node_port = 3333;
@@ -182,6 +182,7 @@ bool discoverLOTNode() {
 bool connectStratum() {
   if (active_node_ip.length() == 0) return false;
   if (!stratum.connect(active_node_ip.c_str(), active_node_port, 1500)) return false;
+  stratum.setTimeout(50);
   stratum.println("{\"id\":1,\"method\":\"mining.subscribe\",\"params\":[\"LOT_ESP32/1.0\"]}");
   stratum.println("{\"id\":2,\"method\":\"mining.authorize\",\"params\":[\"" + wallet_addr + "\",\"x\"]}");
   has_job = false;
@@ -265,7 +266,7 @@ void parseNotify(const String& line) {
   hexToBytes(ver, v_b, 4); swap32(v_b, 4);
   hexToBytes(prevhash, pv_b, 32); swap32(pv_b, 32);
   hexToBytes(ntime, nt_b, 4); swap32(nt_b, 4);
-  hexToBytes(nbits, nb_b, 4); swap32(nb_b, 4);
+  hexToBytes(nbits, nb_b, 4); swap32(nbits, 4);
 
   memcpy(header_template, v_b, 4);
   memcpy(header_template + 4, pv_b, 32);
