@@ -339,7 +339,7 @@ void loop() {
     dsha256(header_template, 80, hash);
     if (hash[31] == 0 && hash[30] == 0 && hash[29] < 16) {
       char nHex[9];
-      sprintf(nHex, "%08x", __builtin_bswap32(nonce));
+      sprintf(nHex, "%08lx", (unsigned long)__builtin_bswap32(nonce));
       String ntimeHex = bytesToHex(header_template + 68, 4);
       uint8_t nt_rev[4];
       hexToBytes(ntimeHex, nt_rev, 4);
