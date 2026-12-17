@@ -193,25 +193,46 @@ void parseNotify(const String& line) {
   int pIdx = line.indexOf("\"params\":");
   if (pIdx < 0) return;
   String arr = line.substring(pIdx + 9);
-  String parts[9];
-  int count = 0, pos = 0;
-  while (count < 8 && pos < (int)arr.length()) {
-    int q1 = arr.indexOf("\"", pos);
+
+  int bStart = arr.indexOf("[", 2);
+  int bEnd = arr.indexOf("]", bStart);
+  if (bStart < 0 || bEnd < bStart) return;
+
+  String before = arr.substring(0, bStart);
+  String after = arr.substring(bEnd + 1);
+
+  String pBefore[4];
+  int c1 = 0, pos = 0;
+  while (c1 < 4 && pos < (int)before.length()) {
+    int q1 = before.indexOf("\"", pos);
     if (q1 < 0) break;
-    int q2 = arr.indexOf("\"", q1 + 1);
+    int q2 = before.indexOf("\"", q1 + 1);
     if (q2 < 0) break;
-    parts[count++] = arr.substring(q1 + 1, q2);
+    pBefore[c1++] = before.substring(q1 + 1, q2);
     pos = q2 + 1;
   }
-  if (count < 8) return;
+  if (c1 < 4) return;
 
-  job_id = parts[0];
-  String prevhash = parts[1];
-  String cb1 = parts[2];
-  String cb2 = parts[3];
-  String ver = parts[5];
-  String nbits = parts[6];
-  String ntime = parts[7];
+  String pAfter[3];
+  int c2 = 0;
+  pos = 0;
+  while (c2 < 3 && pos < (int)after.length()) {
+    int q1 = after.indexOf("\"", pos);
+    if (q1 < 0) break;
+    int q2 = after.indexOf("\"", q1 + 1);
+    if (q2 < 0) break;
+    pAfter[c2++] = after.substring(q1 + 1, q2);
+    pos = q2 + 1;
+  }
+  if (c2 < 3) return;
+
+  job_id = pBefore[0];
+  String prevhash = pBefore[1];
+  String cb1 = pBefore[2];
+  String cb2 = pBefore[3];
+  String ver = pAfter[0];
+  String nbits = pAfter[1];
+  String ntime = pAfter[2];
 
   String en2 = "00000001";
   String cb_hex = cb1 + extranonce1 + en2 + cb2;
@@ -223,9 +244,7 @@ void parseNotify(const String& line) {
   dsha256(cb_bytes, cb_len, merkle);
   free(cb_bytes);
 
-  int bStart = arr.indexOf("[", 2);
-  int bEnd = arr.indexOf("]", bStart);
-  if (bStart > 0 && bEnd > bStart) {
+  if (bEnd > bStart + 1) {
     String bStr = arr.substring(bStart + 1, bEnd);
     int bPos = 0;
     while (bPos < (int)bStr.length()) {
@@ -246,7 +265,7 @@ void parseNotify(const String& line) {
   hexToBytes(ver, v_b, 4); swap32(v_b, 4);
   hexToBytes(prevhash, pv_b, 32); swap32(pv_b, 32);
   hexToBytes(ntime, nt_b, 4); swap32(nt_b, 4);
-  hexToBytes(nbits, nb_b, 4); swap32(nbits, 4);
+  hexToBytes(nbits, nb_b, 4); swap32(nb_b, 4);
 
   memcpy(header_template, v_b, 4);
   memcpy(header_template + 4, pv_b, 32);
@@ -255,7 +274,6 @@ void parseNotify(const String& line) {
   memcpy(header_template + 72, nb_b, 4);
   has_job = true;
 }
-
 
 void setup() {
   pinMode(BOOT_PIN, INPUT_PULLUP);
@@ -331,10 +349,13 @@ void loop() {
   uint8_t hash[32];
   uint32_t tStart = millis();
   uint32_t batch = 25000;
+  uint32_t hashes_done = 0;
   static uint32_t nonce = 0;
 
   for (uint32_t i = 0; i < batch; i++) {
+    if ((i & 2047) == 0) yield();
     nonce++;
+    hashes_done++;
     memcpy(header_template + 76, &nonce, 4);
     dsha256(header_template, 80, hash);
     if (hash[31] == 0 && hash[30] == 0 && hash[29] < 16) {
@@ -353,6 +374,6 @@ void loop() {
   }
 
   uint32_t dt = millis() - tStart;
-  if (dt > 0) current_khs = (float)batch / (float)dt;
+  if (dt > 0) current_khs = (float)hashes_done / (float)dt;
   drawScreen();
 }
