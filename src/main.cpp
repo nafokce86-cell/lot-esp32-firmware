@@ -6,7 +6,8 @@
 #include <Wire.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
-#include "mbedtls/sha256.h"
+#include <Crypto.h>
+#include <SHA256.h>
 
 #define SCREEN_WIDTH 128
 #define SCREEN_HEIGHT 64
@@ -32,10 +33,8 @@ String status_line = "Start...";
 
 String job_id = "";
 uint8_t header_template[80];
-uint32_t target_prefix = 0x00001000;
 bool has_job = false;
 String extranonce1 = "";
-int extranonce2_size = 4;
 
 void drawScreen() {
   display.clearDisplay();
@@ -107,17 +106,16 @@ void startConfigPortal() {
   server.begin();
 }
 
+SHA256 sha256;
+
 void dsha256(const uint8_t* data, size_t len, uint8_t out[32]) {
   uint8_t tmp[32];
-  mbedtls_sha256_context ctx;
-  mbedtls_sha256_init(&ctx);
-  mbedtls_sha256_starts(&ctx, 0);
-  mbedtls_sha256_update(&ctx, data, len);
-  mbedtls_sha256_finish(&ctx, tmp);
-  mbedtls_sha256_starts(&ctx, 0);
-  mbedtls_sha256_update(&ctx, tmp, 32);
-  mbedtls_sha256_finish(&ctx, out);
-  mbedtls_sha256_free(&ctx);
+  sha256.reset();
+  sha256.update(data, len);
+  sha256.finalize(tmp, 32);
+  sha256.reset();
+  sha256.update(tmp, 32);
+  sha256.finalize(out, 32);
 }
 
 void hexToBytes(const String& hex, uint8_t* out, size_t maxBytes) {
@@ -145,16 +143,6 @@ void swap32(uint8_t* buf, size_t len) {
     buf[i + 2] = t1;
     buf[i + 3] = t0;
   }
-}
-
-String extractJsonString(const String& src, const String& key) {
-  int idx = src.indexOf("\"" + key + "\"");
-  if (idx < 0) return "";
-  int q1 = src.indexOf("\"", idx + key.length() + 2);
-  if (q1 < 0) return "";
-  int q2 = src.indexOf("\"", q1 + 1);
-  if (q2 < 0) return "";
-  return src.substring(q1 + 1, q2);
 }
 
 bool discoverLOTNode() {
