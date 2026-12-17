@@ -19,6 +19,7 @@ Preferences prefs;
 WebServer server(80);
 WiFiUDP udp;
 WiFiClient stratum;
+SHA256 sha256;
 
 String wifi_ssid = "";
 String wifi_pass = "";
@@ -34,7 +35,7 @@ String status_line = "Start...";
 String job_id = "";
 uint8_t header_template[80];
 bool has_job = false;
-String extranonce1 = "";
+String extranonce1 = "00000000";
 
 void drawScreen() {
   display.clearDisplay();
@@ -106,8 +107,6 @@ void startConfigPortal() {
   server.begin();
 }
 
-SHA256 sha256;
-
 void dsha256(const uint8_t* data, size_t len, uint8_t out[32]) {
   uint8_t tmp[32];
   sha256.reset();
@@ -148,14 +147,13 @@ void swap32(uint8_t* buf, size_t len) {
 bool discoverLOTNode() {
   udp.begin(8546);
   unsigned long t0 = millis();
-  while (millis() - t0 < 4500) {
+  while (millis() - t0 < 2500) {
     int pktSize = udp.parsePacket();
     if (pktSize > 0) {
       char buf[128];
       int n = udp.read(buf, sizeof(buf) - 1);
       buf[n] = 0;
-      String msg = String(buf);
-      if (msg.startsWith("LOT_NODE:")) {
+      if (String(buf).startsWith("LOT_NODE:")) {
         active_node_ip = udp.remoteIP().toString();
         active_node_port = 3333;
         udp.stop();
@@ -165,12 +163,25 @@ bool discoverLOTNode() {
     delay(20);
   }
   udp.stop();
+
+  IPAddress myIP = WiFi.localIP();
+  for (int i = 2; i <= 35; i++) {
+    if (i == myIP[3]) continue;
+    IPAddress cand(myIP[0], myIP[1], myIP[2], i);
+    WiFiClient probe;
+    if (probe.connect(cand, 3333, 70)) {
+      probe.stop();
+      active_node_ip = cand.toString();
+      active_node_port = 3333;
+      return true;
+    }
+  }
   return false;
 }
 
 bool connectStratum() {
   if (active_node_ip.length() == 0) return false;
-  if (!stratum.connect(active_node_ip.c_str(), active_node_port)) return false;
+  if (!stratum.connect(active_node_ip.c_str(), active_node_port, 1500)) return false;
   stratum.println("{\"id\":1,\"method\":\"mining.subscribe\",\"params\":[\"LOT_ESP32/1.0\"]}");
   stratum.println("{\"id\":2,\"method\":\"mining.authorize\",\"params\":[\"" + wallet_addr + "\",\"x\"]}");
   has_job = false;
@@ -178,11 +189,10 @@ bool connectStratum() {
   return true;
 }
 
-
 void parseNotify(const String& line) {
-  int pIdx = line.indexOf("\"params\":[");
+  int pIdx = line.indexOf("\"params\":");
   if (pIdx < 0) return;
-  String arr = line.substring(pIdx + 10);
+  String arr = line.substring(pIdx + 9);
   String parts[9];
   int count = 0, pos = 0;
   while (count < 8 && pos < (int)arr.length()) {
@@ -213,10 +223,10 @@ void parseNotify(const String& line) {
   dsha256(cb_bytes, cb_len, merkle);
   free(cb_bytes);
 
-  int bStart = line.indexOf("[", pIdx + 12);
-  int bEnd = line.indexOf("]", bStart);
+  int bStart = arr.indexOf("[", 2);
+  int bEnd = arr.indexOf("]", bStart);
   if (bStart > 0 && bEnd > bStart) {
-    String bStr = line.substring(bStart + 1, bEnd);
+    String bStr = arr.substring(bStart + 1, bEnd);
     int bPos = 0;
     while (bPos < (int)bStr.length()) {
       int q1 = bStr.indexOf("\"", bPos);
@@ -236,7 +246,7 @@ void parseNotify(const String& line) {
   hexToBytes(ver, v_b, 4); swap32(v_b, 4);
   hexToBytes(prevhash, pv_b, 32); swap32(pv_b, 32);
   hexToBytes(ntime, nt_b, 4); swap32(nt_b, 4);
-  hexToBytes(nbits, nb_b, 4); swap32(nb_b, 4);
+  hexToBytes(nbits, nb_b, 4); swap32(nbits, 4);
 
   memcpy(header_template, v_b, 4);
   memcpy(header_template + 4, pv_b, 32);
@@ -245,6 +255,7 @@ void parseNotify(const String& line) {
   memcpy(header_template + 72, nb_b, 4);
   has_job = true;
 }
+
 
 void setup() {
   pinMode(BOOT_PIN, INPUT_PULLUP);
@@ -257,6 +268,9 @@ void setup() {
   wifi_pass = prefs.getString("pass", "");
   wallet_addr = prefs.getString("wall", "");
   prefs.end();
+  wifi_ssid.trim();
+  wifi_pass.trim();
+  wallet_addr.trim();
 
   if (wifi_ssid.length() == 0 || wallet_addr.length() == 0 || digitalRead(BOOT_PIN) == LOW) {
     startConfigPortal();
@@ -268,10 +282,6 @@ void setup() {
   unsigned long t0 = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) {
     delay(250);
-    if (digitalRead(BOOT_PIN) == LOW) {
-      startConfigPortal();
-      return;
-    }
   }
   if (WiFi.status() != WL_CONNECTED) {
     startConfigPortal();
@@ -284,14 +294,11 @@ void loop() {
     server.handleClient();
     return;
   }
-  if (digitalRead(BOOT_PIN) == LOW) {
-    startConfigPortal();
-    return;
-  }
 
   if (!stratum.connected()) {
     has_job = false;
     current_khs = 0.0;
+    active_node_ip = "";
     status_line = "Poisk...";
     drawScreen();
     if (discoverLOTNode()) {
@@ -306,7 +313,7 @@ void loop() {
     line.trim();
     if (line.indexOf("\"id\":1") >= 0 && line.indexOf("\"result\"") >= 0) {
       int rIdx = line.indexOf("\"result\"");
-      int q1 = line.indexOf("\"", rIdx + 12);
+      int q1 = line.indexOf("\"", rIdx + 8);
       int q2 = line.indexOf("\"", q1 + 1);
       int q3 = line.indexOf("\"", q2 + 1);
       int q4 = line.indexOf("\"", q3 + 1);
