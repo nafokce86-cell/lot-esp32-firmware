@@ -24,6 +24,7 @@ SHA256 sha256;
 String wifi_ssid = "";
 String wifi_pass = "";
 String wallet_addr = "";
+String manual_node_ip = "";
 String active_node_ip = "";
 int active_node_port = 3333;
 bool config_mode = false;
@@ -89,6 +90,7 @@ void startConfigPortal() {
     html += "Имя Wi-Fi (2.4 ГГц):<input name='s' value='" + wifi_ssid + "'>";
     html += "Пароль Wi-Fi:<input name='p' type='password' value='" + wifi_pass + "'>";
     html += "BTC-кошелёк:<input name='w' value='" + wallet_addr + "'>";
+    html += "IP ПК (необязательно, напр. 192.168.1.3):<input name='ip' value='" + manual_node_ip + "'>";
     html += "<button type='submit'>Сохранить и запустить</button></form></body></html>";
     server.send(200, "text/html", html);
   });
@@ -98,6 +100,7 @@ void startConfigPortal() {
     prefs.putString("ssid", server.arg("s"));
     prefs.putString("pass", server.arg("p"));
     prefs.putString("wall", server.arg("w"));
+    prefs.putString("ip", server.arg("ip"));
     prefs.end();
     server.send(200, "text/html; charset=utf-8", "<h3>Сохранено! Перезагрузка...</h3>");
     delay(1000);
@@ -145,6 +148,16 @@ void swap32(uint8_t* buf, size_t len) {
 }
 
 bool discoverLOTNode() {
+  if (manual_node_ip.length() > 0) {
+    WiFiClient probe;
+    if (probe.connect(manual_node_ip.c_str(), 3333, 1000)) {
+      probe.stop();
+      active_node_ip = manual_node_ip;
+      active_node_port = 3333;
+      return true;
+    }
+  }
+
   udp.begin(8546);
   unsigned long t0 = millis();
   while (millis() - t0 < 2500) {
@@ -165,16 +178,17 @@ bool discoverLOTNode() {
   udp.stop();
 
   IPAddress myIP = WiFi.localIP();
-  for (int i = 2; i <= 35; i++) {
+  for (int i = 2; i <= 254; i++) {
     if (i == myIP[3]) continue;
     IPAddress cand(myIP[0], myIP[1], myIP[2], i);
     WiFiClient probe;
-    if (probe.connect(cand, 3333, 400)) {
+    if (probe.connect(cand, 3333, 50)) {
       probe.stop();
       active_node_ip = cand.toString();
       active_node_port = 3333;
       return true;
     }
+    yield();
   }
   return false;
 }
@@ -266,7 +280,7 @@ void parseNotify(const String& line) {
   hexToBytes(ver, v_b, 4); swap32(v_b, 4);
   hexToBytes(prevhash, pv_b, 32); swap32(pv_b, 32);
   hexToBytes(ntime, nt_b, 4); swap32(nt_b, 4);
-  hexToBytes(nbits, nb_b, 4); swap32(nbits, 4);
+  hexToBytes(nbits, nb_b, 4); swap32(nb_b, 4);
 
   memcpy(header_template, v_b, 4);
   memcpy(header_template + 4, pv_b, 32);
@@ -286,10 +300,12 @@ void setup() {
   wifi_ssid = prefs.getString("ssid", "");
   wifi_pass = prefs.getString("pass", "");
   wallet_addr = prefs.getString("wall", "");
+  manual_node_ip = prefs.getString("ip", "");
   prefs.end();
   wifi_ssid.trim();
   wifi_pass.trim();
   wallet_addr.trim();
+  manual_node_ip.trim();
 
   if (wifi_ssid.length() == 0 || wallet_addr.length() == 0 || digitalRead(BOOT_PIN) == LOW) {
     startConfigPortal();
